@@ -1,0 +1,1 @@
+{"type": "rf", "feature_count": 10, "feature_names": ["FLength", "FWidth", "FSize", "FConc", "FConc1", "FAsym", "FM3Long", "FM3Trans", "FAlpha", "FDist"], "class_count": 2, "class_names": ["0", "1"]}

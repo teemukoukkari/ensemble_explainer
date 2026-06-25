@@ -1,0 +1,1 @@
+{"type": "xg", "feature_count": 13, "feature_names": ["age", "sex", "cp", "trestbps", "chol", "fbs", "restecg", "thalach", "exang", "oldpeak", "slope", "ca", "thal"], "class_count": 2, "class_names": ["0", "1"]}

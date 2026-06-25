@@ -1,0 +1,1 @@
+{"type": "xg", "feature_count": 16, "feature_names": ["hair", "feathers", "eggs", "milk", "airborne", "aquatic", "predator", "toothed", "backbone", "breathes", "venomous", "fins", "legs", "tail", "domestic", "catsize"], "class_count": 7, "class_names": ["0", "1", "2", "3", "4", "5", "6"]}
