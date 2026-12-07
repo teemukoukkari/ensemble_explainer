@@ -11,14 +11,13 @@ find_package(Threads REQUIRED)
 include_directories(${GUROBI_INCLUDE_DIRS})
 
 if(BUILD_TS_EXPLAINER)
-    add_executable(${PROJECT_NAME} src/main.cpp src/explainer.cpp src/bnb.cpp src/ensemble.cpp src/options.cpp src/ihs.cpp src/task.cpp src/ts_explainer.cpp)
+    add_executable(${PROJECT_NAME} src/main.cpp src/explainer.cpp src/bnb.cpp src/ensemble.cpp src/options.cpp src/mip.cpp src/hitting_set.cpp src/task.cpp src/ts_explainer.cpp)
 else()
-    add_executable(${PROJECT_NAME} src/main.cpp src/explainer.cpp src/bnb.cpp src/ensemble.cpp src/options.cpp src/ihs.cpp src/task.cpp)
+    add_executable(${PROJECT_NAME} src/main.cpp src/explainer.cpp src/bnb.cpp src/ensemble.cpp src/options.cpp src/mip.cpp src/hitting_set.cpp src/task.cpp)
 endif()
 
 target_include_directories(${PROJECT_NAME} PRIVATE ./)
 target_link_libraries(${PROJECT_NAME} PRIVATE ${GUROBI_CXX_LIBRARY} ${GUROBI_LIBRARY})
-target_link_libraries(${PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/lib/libcadical.a)
 target_link_libraries(${PROJECT_NAME} PRIVATE stdc++fs)
 target_link_libraries(${PROJECT_NAME} PRIVATE Threads::Threads)
 

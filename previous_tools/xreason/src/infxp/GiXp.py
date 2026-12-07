@@ -17,6 +17,7 @@ from __future__ import print_function
 import sys
 import numpy as np
 from functools import reduce
+from itertools import product
 from six.moves import range
 import math
 
@@ -201,6 +202,10 @@ class IXplainer(MXExplainer):
         grb =  gp.Model(os.path.basename(save_file_name))
         grb.setParam(GRB.Param.OutputFlag, 0)
         grb.setParam(GRB.Param.LogToConsole, 0)
+        # exact optimum: the default relative gap (1e-4) on the sum-of-logs
+        # objective can return a region a fraction of a percent below the
+        # maximum coverage
+        grb.setParam(GRB.Param.MIPGap, 0)
         
         enc = self.xgb.mxe
         formula = self.xgb.enc
@@ -418,30 +423,41 @@ class IXplainer(MXExplainer):
                         # fixed features
                         hyps.append(self.hypos[i])
 
-                #print(icxp)
-                to_test = []
-                # inflate CXp 
+                # Inflate the reduced counterexample into a box.  Unlike
+                # inflateCXp(), whose result is a per-feature projection, the
+                # box used by the Gurobi cut must contain counterexamples at
+                # every Cartesian point.  Check the complete new slab before
+                # extending a bound; independent existential checks are not
+                # sufficient for this consumer.
+                def is_counterexample_slab(ext_fid, ext_j):
+                    lits = []
+                    for fid, js in icxp.items():
+                        intvs = enc.ivars[f'f{fid}']
+                        lits.append([intvs[ext_j]] if fid == ext_fid else
+                                [intvs[j] for j in js])
+
+                    return all(self.oracle.get_coex(hyps + list(point),
+                            early_stop=True) is not None
+                            for point in product(*lits))
+
                 for fid in icxp:
-                    intvs = enc.ivars[f'f{fid}']
-                    l, u = icxp[fid][0]-1, icxp[fid][0]+1
-                    # inflate upper bound
-                    while (u < self.in2Iid[fid]) and self.oracle.get_coex(hyps+to_test+[intvs[u]], early_stop=True):
-                        icxp[fid].append(u)
-                        u += 1
-                    # inflate lower bound    
-                    while (l > self.in2Iid[fid]) and self.oracle.get_coex(hyps+to_test+[intvs[l]], early_stop=True):
-                        icxp[fid].append(l)
-                        l -= 1
-                    if (icxp[fid][0] < self.in2Iid[fid] and  len(icxp[fid]) < len(intvs[:self.in2Iid[fid]])) or \
-                        (icxp[fid][0] > self.in2Iid[fid] and len(icxp[fid]) < len(intvs[self.in2Iid[fid]+1:])):
-                        cl =  [intvs[j] for j in icxp[fid]]
-                        for clid in self.oracle.oracles: 
-                            self.oracle.oracles[clid].add_clause(cl)    
+                    sample_j = self.in2Iid[fid]
+                    witness_j = icxp[fid][0]
+
+                    if witness_j < sample_j:
+                        j = witness_j + 1
+                        while j < sample_j and is_counterexample_slab(fid, j):
+                            icxp[fid].append(j)
+                            j += 1
                     else:
-                        to_test.append(intvs[icxp[fid][0]]) # single interval, no expansion
-                    icxp[fid].sort() 
-                    # icxp[fid] = [icxp[fid][0]] + ([icxp[fid][-1]] if (icxp[fid][-1] > icxp[fid][0]) else []) 
-                    icxp[fid] = (icxp[fid][0], icxp[fid][-1]) # (lb, ub)
+                        assert witness_j > sample_j
+                        j = witness_j - 1
+                        while j > sample_j and is_counterexample_slab(fid, j):
+                            icxp[fid].append(j)
+                            j -= 1
+
+                    icxp[fid].sort()
+                    icxp[fid] = (icxp[fid][0], icxp[fid][-1])
 
                 #print(icxp)
                 to_block = []

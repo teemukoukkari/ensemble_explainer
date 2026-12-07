@@ -1,0 +1,1 @@
+{"type": "rf", "feature_count": 4, "feature_names": ["sepal.length", "sepal.width", "petal.length", "petal.width"], "class_count": 3, "class_names": ["Setosa", "Versicolor", "Virginica"], "feature_min": [4.3, 2.0, 1.0, 0.1], "feature_max": [7.9, 4.4, 6.9, 2.5]}

@@ -1,0 +1,1 @@
+{"type": "xg", "feature_count": 9, "feature_names": ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"], "class_count": 2, "class_names": ["0", "1"], "feature_min": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "feature_max": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]}

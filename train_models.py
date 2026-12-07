@@ -51,7 +51,9 @@ class Dataset:
                 'feature_count': len(self.feature_names),
                 'feature_names': self.feature_names,
                 'class_count': len(self.class_names),
-                'class_names': self.class_names
+                'class_names': self.class_names,
+                'feature_min': [float(v) for v in self.X.min(axis=0)],
+                'feature_max': [float(v) for v in self.X.max(axis=0)],
             }))
 
 def create_xg(dataset, trees_per_class, max_depth, sample_count, file_prefix):
@@ -314,6 +316,31 @@ def train_large():
     train_large_xg("twonorm", 50, 12)
     train_large_xg("waveform-21", 50, 12)
     train_large_xg("waveform-40", 50, 12)
+
+
+def add_feature_bounds(model_root="./models"):
+    """Patch feature_min/feature_max into every existing meta.json in place.
+
+    The bounds only depend on the dataset, so existing models do not need to
+    be retrained when the meta format gains them. Idempotent.
+    """
+    bounds_cache = {}
+    patched = 0
+    for meta_path in sorted(pathlib.Path(model_root).rglob("*.meta.json")):
+        meta = json.loads(meta_path.read_text())
+        if "feature_min" in meta:
+            continue
+        model_name = meta_path.name[:-len(".meta.json")]
+        dataset_name = model_name.split("_rf_")[0].split("_xg_")[0]
+        if dataset_name not in bounds_cache:
+            dataset = Dataset(f"datasets/{dataset_name}/{dataset_name}.csv")
+            bounds_cache[dataset_name] = (
+                [float(v) for v in dataset.X.min(axis=0)],
+                [float(v) for v in dataset.X.max(axis=0)])
+        meta["feature_min"], meta["feature_max"] = bounds_cache[dataset_name]
+        meta_path.write_text(json.dumps(meta))
+        patched += 1
+    print(f"patched {patched} meta.json files under {model_root}")
 
 
 if __name__ == "__main__":

@@ -25,12 +25,22 @@ int TreeEnsemble::get_interval(int feature, double value) const {
 }
 
 
+double TreeEnsemble::interval_length(int feature, int lower, int upper) const {
+    const std::vector<double>& t = fthresholds[feature];
+    double low = (lower == 0) ? feature_min[feature] : t[lower - 1];
+    double high = (upper >= (int)t.size()) ? feature_max[feature] : t[upper];
+    return high-low;
+}
+
 int TreeEnsemble::classify(const std::vector<double>& instance) const {
     std::vector<int> intervals(feature_count);
     for (int i = 0; i < feature_count; i++) {
         intervals[i] = get_interval(i, instance[i]);
     }
-    
+    return classify_intervals(intervals);
+}
+
+int TreeEnsemble::classify_intervals(const std::vector<int>& intervals) const {
     std::vector<double> scores(class_count, 0);
     for (const Leaf& leaf : leaves) {
         bool failed = false;
@@ -139,6 +149,9 @@ void TreeEnsemble::init_leaves_dfs(const json& node, int tree_number, std::vecto
         int feature = node["feature"].get<int>();
         double fthreshold = node["threshold"].get<double>();
 
+        if (feature >= (1 << 15) || ithresholds[feature][fthreshold] >= (1 << 16)) {
+            throw std::runtime_error("Model exceeds limits for feature or threshold count.");
+        }
         path.push_back(Node {
             .feature = feature,
             .threshold = ithresholds[feature][fthreshold],
@@ -151,10 +164,71 @@ void TreeEnsemble::init_leaves_dfs(const json& node, int tree_number, std::vecto
     }
 }
 
+void TreeEnsemble::init_better_paths() {
+    size_t total_nodes = 0;
+    for (const auto& path : paths) {
+        total_nodes += path.size();
+    }
+    
+    path_starts.reserve(paths.size() + 1);
+    path_nodes.reserve(total_nodes);
+    for (const auto& path : paths) {
+        path_starts.push_back((uint32_t)path_nodes.size());
+        path_nodes.insert(path_nodes.end(), path.begin(), path.end());
+    }
+    path_starts.push_back((uint32_t)path_nodes.size());
+
+    path_bound_starts.reserve(paths.size() + 1);
+    for (const auto& path : paths) {
+        path_bound_starts.push_back((uint32_t)path_bound_nodes.size());
+        for (size_t i = 0; i < path.size(); ) {
+            uint32_t feature = path[i].feature;
+            PathBound bound { (uint16_t)feature, 0, 65535 };
+            while (i < path.size() && path[i].feature == feature) {
+                if (path[i].lessthan) {
+                    if (path[i].threshold < bound.upper) {
+                        bound.upper = (uint16_t)path[i].threshold;
+                    }
+                } else if (path[i].threshold + 1 > bound.lower) {
+                    bound.lower = (uint16_t)(path[i].threshold + 1);
+                }
+                i++;
+            }
+            path_bound_nodes.push_back(bound);
+        }
+    }
+    path_bound_starts.push_back((uint32_t)path_bound_nodes.size());
+
+    used_features = {};
+    std::set<int> s{};
+    for (const auto& path : paths) {
+        for (const auto& node : path) {
+            s.insert(node.feature);
+        }
+    }
+    for (int x : s) {
+        used_features.push_back(x);
+    }
+
+    path_masks.reserve(paths.size());
+    if (feature_count <= 64) {
+        for (size_t i = 0; i < paths.size(); i++) {
+            uint64_t mask = 0;
+            for (const Node& node : paths[i]) {
+                mask |= (uint64_t)1 << node.feature;
+            }
+            path_masks[i] = mask;
+        }
+    } else {
+        for (size_t i = 0; i < paths.size(); i++) {
+            path_masks[i] = ~(uint64_t)0;
+        }
+    }
+}
+
 TreeEnsemble::TreeEnsemble(const Options& options, const std::string& mod_file, const std::string& meta_file)
 : combine_paths(options.combine_paths) {
     
-    // Init meta  
     ifstream meta_stream(meta_file);
     if (!meta_stream.is_open()) {
         throw runtime_error("Could not open meta file: " + meta_file);
@@ -164,6 +238,10 @@ TreeEnsemble::TreeEnsemble(const Options& options, const std::string& mod_file, 
     feature_names = meta_json["feature_names"].get<std::vector<std::string>>();
     class_count = meta_json["class_count"].get<int>();
     class_names = meta_json["class_names"].get<std::vector<std::string>>();
+    if (meta_json.contains("feature_min")) {
+        feature_min = meta_json["feature_min"].get<std::vector<double>>();
+        feature_max = meta_json["feature_max"].get<std::vector<double>>();
+    }
     auto type_s = meta_json["type"].get<std::string>();
     if (type_s == "xg") {
         type = XGBOOST;
@@ -171,6 +249,12 @@ TreeEnsemble::TreeEnsemble(const Options& options, const std::string& mod_file, 
         type = RANDOM_FOREST;
     }
     
+    switch (options.mip_split_classes) {
+        case SplitClasses::ON:   split_classes = true; break;
+        case SplitClasses::OFF:  split_classes = false; break;
+        case SplitClasses::AUTO: split_classes = (type == XGBOOST && class_count > 2); break;
+    }
+
     // Init ensemble
     ifstream mod_stream(mod_file);
     if (!mod_stream.is_open()) {
@@ -193,14 +277,5 @@ TreeEnsemble::TreeEnsemble(const Options& options, const std::string& mod_file, 
     }
 #endif
 
-    used_features = {};
-    std::set<int> s{};
-    for (const auto& path : paths) {
-        for (const auto& node : path) {
-            s.insert(node.feature);
-        }
-    }
-    for (int x : s) {
-        used_features.push_back(x);
-    }
+    init_better_paths();
 }

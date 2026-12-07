@@ -1,0 +1,1 @@
+{"type": "rf", "feature_count": 9, "feature_names": ["Refractive_Index", "Sodium", "Magnesium", "Aluminum", "Silicon", "Potassium", "Calcium", "Barium", "Iron"], "class_count": 2, "class_names": ["0", "1"], "feature_min": [1.51215, 10.73, 0.0, 0.29, 69.81, 0.0, 7.08, 0.0, 0.0], "feature_max": [1.53393, 14.86, 4.49, 2.12, 74.45, 1.1, 16.19, 3.15, 0.37]}

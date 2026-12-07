@@ -10,9 +10,6 @@ int parse_int(const std::string& s) {
 
 Method parse_method(const std::string& s) {
     if (s == "bnb") return Method::BNB;
-    if (s == "ihs_sat") return Method::IHS_SAT;
-    if (s == "ihs_bnb") return Method::IHS_BNB;
-    if (s == "ihs_hybrid") return Method::IHS_HYBRID;
     if (s == "pure_mip") return Method::MIP;
     throw std::invalid_argument("Unknown method: " + s);
 }
@@ -35,15 +32,25 @@ std::vector<double> parse_instance(const std::string& s) {
 
 Options::Options(int argc, char* argv[]) {
     is_experiment = false;
+    explanation = Explanation::AXP;
     time_limit = 0;
     use_ts_explainer = false;
     combine_paths = true;
     ignore_unreachable = true;
-    use_optimization = false;
-    split_classes = false;
+    mip_use_optimization = false;
+    bnb_preprocessing = true;
+    bnb_bounds = BnbBounds::DYNAMIC;
+    bnb_reachability = true;
+    bnb_bound_caching = true;
+    bnb_margin_sweep = true;
+    mip_split_classes = SplitClasses::AUTO;
+    mip_incremental = false;
+    witness_inflation = true;
     instances_per_model = 10;
 
     bool method_found = false;
+    bool bnb_static_bounds = false;
+    bool bnb_no_bounds = false;
     bool instance_found = false;
     bool meta_found = false;
     bool model_found = false;
@@ -68,14 +75,40 @@ Options::Options(int argc, char* argv[]) {
         } else if (arg == "--model" && i + 1 < argc) {
             model = argv[++i];
             model_found = true;
-        } else if (arg == "--use-optimization") {
-            use_optimization = true;
-        } else if (arg == "--split-classes") {
-            split_classes = true;
+        } else if (arg == "--inflate") {
+            if (explanation == Explanation::MOST_GENERAL)
+                throw std::invalid_argument("ERROR: --inflate and --most-general are mutually exclusive");
+            explanation = Explanation::INFLATED;
+        } else if (arg == "--most-general") {
+            if (explanation == Explanation::INFLATED)
+                throw std::invalid_argument("ERROR: --inflate and --most-general are mutually exclusive");
+            explanation = Explanation::MOST_GENERAL;
+        } else if (arg == "--mip-use-optimization") {
+            mip_use_optimization = true;
+        } else if (arg == "--mip-split-classes") {
+            mip_split_classes = SplitClasses::ON;
+        } else if (arg == "--mip-no-split-classes") {
+            mip_split_classes = SplitClasses::OFF;
+        } else if (arg == "--mip-incremental") {
+            mip_incremental = true;
+        } else if (arg == "--disable-witness-inflation") {
+            witness_inflation = false;
         } else if (arg == "--disable-combine-paths") {
             combine_paths = false;
         } else if (arg == "--disable-ignore-unreachable") {
             ignore_unreachable = false;
+        } else if (arg == "--bnb-disable-preprocessing") {
+            bnb_preprocessing = false;
+        } else if (arg == "--bnb-static-bounds") {
+            bnb_static_bounds = true;
+        } else if (arg == "--bnb-disable-bounds") {
+            bnb_no_bounds = true;
+        } else if (arg == "--bnb-disable-reachability") {
+            bnb_reachability = false;
+        } else if (arg == "--bnb-disable-bound-caching") {
+            bnb_bound_caching = false;
+        } else if (arg == "--bnb-disable-margin-sweep") {
+            bnb_margin_sweep = false;
         } else if (arg == "--model-list") {
             model_list = argv[++i];
             is_experiment = true;
@@ -103,25 +136,40 @@ Options::Options(int argc, char* argv[]) {
         }
     }
 
-    if (use_optimization && !split_classes) {
-        throw std::invalid_argument("ERROR: --use-optimization can't be used without --split-classes");
+    if (explanation != Explanation::AXP && mip_use_optimization) {
+        throw std::invalid_argument(
+            "ERROR: --inflate/--most-general can't be used with --mip-use-optimization");
     }
 
-    if (method == Method::IHS_SAT || method == Method::IHS_BNB || method == Method::IHS_HYBRID) {
-        if (!use_optimization) {
-            std::cout << "WARNING: --use-optimization is not set, but it usually improves IHS performance." << std::endl;
+    if (bnb_static_bounds && bnb_no_bounds) {
+        throw std::invalid_argument(
+            "ERROR: --bnb-static-bounds and --bnb-disable-bounds are mutually exclusive");
+    }
+    if (bnb_static_bounds) bnb_bounds = BnbBounds::STATIC;
+    if (bnb_no_bounds) bnb_bounds = BnbBounds::NONE;
+
+    if (method == Method::BNB) {
+        if (mip_use_optimization) {
+            mip_use_optimization = false;
+            std::cout << "WARNING: --mip-use-optimization is set, but not used in B&B." << std::endl;
         }
-        if (!split_classes) {
-            std::cout << "WARNING: --split-classes is not set, but it usually boosts IHS performance tremendously." << std::endl;
+        if (mip_split_classes != SplitClasses::AUTO) {
+            mip_split_classes = SplitClasses::AUTO;
+            std::cout << "WARNING: --mip-split-classes/--mip-no-split-classes is set, but not used in B&B." << std::endl;
         }
-    } else if (method == Method::BNB) {
-        if (use_optimization) {
-            use_optimization = false;
-            std::cout << "WARNING: --use-optimization is set, but not used in B&B." << std::endl;
+        if (mip_incremental) {
+            mip_incremental = false;
+            std::cout << "WARNING: --mip-incremental is set, but not used in B&B." << std::endl;
         }
-        if (split_classes) {
-            split_classes = false;
-            std::cout << "WARNING: --split-classes is set, but not used in B&B." << std::endl;
+    } else {
+        if (!bnb_preprocessing || bnb_bounds != BnbBounds::DYNAMIC || !bnb_reachability
+            || !bnb_bound_caching || !bnb_margin_sweep) {
+            bnb_preprocessing = true;
+            bnb_bounds = BnbBounds::DYNAMIC;
+            bnb_reachability = true;
+            bnb_bound_caching = true;
+            bnb_margin_sweep = true;
+            std::cout << "WARNING: --bnb-* flags are set, but not used outside B&B." << std::endl;
         }
     }
 

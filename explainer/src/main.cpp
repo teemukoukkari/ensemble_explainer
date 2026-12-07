@@ -6,12 +6,14 @@
 #include <filesystem>
 #include <fstream>
 
+#include "lib/json.hpp"
+
 #include "options.h"
 #include "ensemble.h"
 #include "task.h"
 #include "deadline.h"
-#include "ihs.h"
 #include "bnb.h"
+#include "mip.h"
 #include "explainer.h"
 #include "ts_explainer.h"
 
@@ -49,19 +51,66 @@ std::vector<std::string> read_model_list(const std::string& filename) {
     return models;
 }
 
+std::string method_name(Method method) {
+    switch (method) {
+        case Method::BNB: return "bnb";
+        case Method::MIP: return "pure_mip";
+    }
+    return "unknown";
+}
+
+std::string split_classes_name(SplitClasses split_classes) {
+    switch (split_classes) {
+        case SplitClasses::AUTO: return "auto";
+        case SplitClasses::ON: return "on";
+        case SplitClasses::OFF: return "off";
+    }
+    return "unknown";
+}
+
+std::string explanation_name(Explanation explanation) {
+    switch (explanation) {
+        case Explanation::AXP: return "axp";
+        case Explanation::INFLATED: return "inflated";
+        case Explanation::MOST_GENERAL: return "most_general";
+    }
+    return "unknown";
+}
+
+std::string bnb_bounds_name(BnbBounds bnb_bounds) {
+    switch (bnb_bounds) {
+        case BnbBounds::DYNAMIC: return "dynamic";
+        case BnbBounds::STATIC: return "static";
+        case BnbBounds::NONE: return "none";
+    }
+    return "unknown";
+}
+
 void run_experiment(const Options& options) {
     auto model_list = read_model_list(options.model_list);
 
     std::filesystem::path result_dir(options.result_dir);
     std::filesystem::create_directory(result_dir);
-    auto summary_file = std::ofstream(result_dir / (options.result_prefix + "summary.csv"));
-    auto expl_file = std::ofstream(result_dir / (options.result_prefix + "explanations.txt"));
-    auto times_file = std::ofstream(result_dir / (options.result_prefix + "times.txt"));
+    auto results_path = result_dir / (options.result_prefix + "results.json");
 
-    summary_file << std::fixed << std::setprecision(2);
-    times_file << std::fixed << std::setprecision(2);
-
-    summary_file << "model,#features,#classes,#nodes,#solved,min(ms),avg(ms),max(ms)" << std::endl;
+    nlohmann::json results;
+    results["method"] = method_name(options.method);
+    results["time_limit"] = options.time_limit;
+    results["instances_per_model"] = options.instances_per_model;
+    results["model_list"] = options.model_list;
+    results["options"] = {
+        {"explanation", explanation_name(options.explanation)},
+        {"mip_split_classes", split_classes_name(options.mip_split_classes)},
+        {"mip_use_optimization", options.mip_use_optimization},
+        {"combine_paths", options.combine_paths},
+        {"ignore_unreachable", options.ignore_unreachable},
+        {"mip_incremental", options.mip_incremental},
+        {"bnb_preprocessing", options.bnb_preprocessing},
+        {"bnb_bounds", bnb_bounds_name(options.bnb_bounds)},
+        {"bnb_reachability", options.bnb_reachability},
+        {"bnb_bound_caching", options.bnb_bound_caching},
+    };
+    results["models"] = nlohmann::json::array();
 
     std::filesystem::path models_dir(options.model_dir);
     for (int i = 0; i < model_list.size(); i++) {
@@ -75,9 +124,15 @@ void run_experiment(const Options& options) {
         auto explainer = Explainer(options, ensemble);
 
         int total_solved = 0;
-        float total_time = 0;
-        float min_time = 1e9;
-        float max_time = 0;
+
+        nlohmann::json model_json;
+        model_json["model"] = model_list[i];
+        model_json["feature_count"] = ensemble.feature_count;
+        model_json["class_count"] = ensemble.class_count;
+        model_json["node_count"] = ensemble.node_count;
+        model_json["tree_count"] = ensemble.tree_count;
+        model_json["split_classes"] = ensemble.split_classes;
+        model_json["instances"] = nlohmann::json::array();
 
         int instance_count = std::min(instances.size(), (size_t)options.instances_per_model);
         for (int j = 0; j < instance_count; j++) {
@@ -88,25 +143,44 @@ void run_experiment(const Options& options) {
        
             if (result.success) {
                 total_solved++;
-                total_time += result.time_ms;
-                min_time = std::min(min_time, result.time_ms);
-                max_time = std::max(max_time, result.time_ms);
             }
 
-            expl_file << result.explanation_string << std::endl;
-            times_file << (result.success ? result.time_ms : 1e9) << ",";
+            nlohmann::json instance_json;
+            instance_json["index"] = j;
+            instance_json["solved"] = result.success;
+            instance_json["time_ms"] = result.time_ms;
+            instance_json["predicted_class"] = ensemble.class_names[result.correct_class];
+            if (result.success) {
+                instance_json["explanation"] = result.explanation_string;
+                instance_json["explanation_features"] =
+                    std::vector<int>(result.explanation.begin(), result.explanation.end());
+                instance_json["explanation_size"] = result.explanation.size();
+                if (!result.region.empty()) {
+                    instance_json["coverage"] = result.coverage;
+                    if (options.explanation == Explanation::MOST_GENERAL) {
+                        instance_json["hs_iterations"] = result.hs_iterations;
+                    }
+                    auto region_json = nlohmann::json::array();
+                    for (int f : result.explanation) {
+                        int splits = (int)ensemble.fthresholds[f].size();
+                        int upper = std::min<int>(result.region[f].upper, splits);
+                        region_json.push_back({
+                            {"feature", f},
+                            {"lower", result.region[f].lower},
+                            {"upper", upper},
+                        });
+                    }
+                    instance_json["region"] = region_json;
+                }
+            }
+            model_json["instances"].push_back(instance_json);
         }
 
-        summary_file << model_list[i] << "," 
-            << ensemble.feature_count << ","
-            << ensemble.class_count << ","
-            << ensemble.node_count << ","
-            << total_solved << "/" << instance_count << ",";
-        if (total_solved) {
-            summary_file << min_time << "," << (total_time / total_solved) << "," << max_time << std::endl;
-        } else {
-            summary_file << "N/A,N/A,N/A" << std::endl;
-        }
+        model_json["solved"] = total_solved;
+        model_json["total"] = instance_count;
+        results["models"].push_back(model_json);
+
+        std::ofstream(results_path) << results.dump(1) << std::endl;
     }
 }
 
@@ -127,6 +201,9 @@ int main(int argc, char* argv[]) {
         auto result = explainer.compute_axp(options.instance);
         if (result.success) {
             std::cout << "Explanation: " << result.explanation_string << std::endl;
+            if (!result.region.empty()) {
+                std::cout << "Coverage: " << result.coverage << std::endl;
+            }
             std::cout << "Time taken: " << result.time_ms << " ms" << std::endl;
         } else {
             std::cout << "TIME LIMIT EXCEEDED" << std::endl;

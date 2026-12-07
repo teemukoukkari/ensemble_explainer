@@ -1,0 +1,1 @@
+{"type": "xg", "feature_count": 4, "feature_names": ["feat1", "feat2", "feat3", "feat4"], "class_count": 2, "class_names": ["0", "1"], "feature_min": [-7.0421, -13.7731, -5.2861, -8.5482], "feature_max": [6.8248, 12.9516, 17.9274, 2.4495]}

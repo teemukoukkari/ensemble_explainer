@@ -5,34 +5,54 @@
 
 enum class Method {
     BNB,
-    IHS_SAT,
-    IHS_BNB,
-    IHS_HYBRID,
     MIP
+};
+
+enum class SplitClasses {
+    AUTO,
+    ON,
+    OFF
+};
+enum class Explanation {
+    AXP,
+    INFLATED,
+    MOST_GENERAL
+};
+
+enum class BnbBounds {
+    DYNAMIC,
+    STATIC,
+    NONE
 };
 
 class Options {
 public:
     Options(int argc, char* argv[]);
 
-    // Basics
     bool is_experiment;
     Method method;
+    Explanation explanation;
     int time_limit;
     bool use_ts_explainer;
 
-    // Variations
     bool combine_paths;
     bool ignore_unreachable;
-    bool use_optimization;
-    bool split_classes;
+    bool mip_use_optimization;
+    SplitClasses mip_split_classes;
 
-    // For solving one instance (command-line)
+    bool bnb_preprocessing;
+    BnbBounds bnb_bounds;
+    bool bnb_reachability;
+    bool bnb_bound_caching;
+    bool bnb_margin_sweep;
+
+    bool mip_incremental;
+    bool witness_inflation;
+
     std::vector<double> instance;
     std::string meta;
     std::string model;
 
-    // For solving multiple instances (i.e. experiment)
     std::string model_list;
     std::string model_dir;
     std::string result_dir;

@@ -1,0 +1,17 @@
+anytree==2.13.0
+joblib==1.5.1
+namedlist==1.8
+numpy==1.23.5
+pandas==2.3.1
+pypblib==0.0.4
+PySMT==0.9.6
+python-dateutil==2.9.0.post0
+python-sat==1.8.dev17
+pytz==2025.2
+scikit-learn==1.1.3
+scipy==1.13.1
+six==1.17.0
+threadpoolctl==3.6.0
+tzdata==2025.2
+xgboost==1.7.5
+gurobipy==12.0.3

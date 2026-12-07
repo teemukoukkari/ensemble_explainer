@@ -3,6 +3,7 @@ import numpy as np
 
 from decimal import Decimal
 from six.moves import range
+from itertools import product
 import math
 
 import gurobipy as gp
@@ -10,11 +11,54 @@ from gurobipy import GRB
 
 from hitman2 import Hitman3 
 from xrf import SATExplainer
+from xrf.encode import MXEncoder
+from xrf.explain import MXExplainer
+from xrf.mxreason import MXReasoner
 
 from pysat.solvers import Solver
 from pysat.formula import WCNF
 #from pysat.card import CardEnc
 from pysat.examples.lbx import LBX
+
+
+#==============================================================================
+class MXOracle(object): # For weighted random forests
+
+    def __init__(self, explainer):
+        self.x = explainer
+        self.pending, self.extra = [], []
+        self.oracle, self.model = None, None
+        self._build()
+
+    def _build(self):
+        if self.oracle is not None:
+            self.oracle.delete()
+        encoding = {}
+        MXExplainer._prepare_encoding(self.x, encoding)
+        for label in encoding:
+            if label != self.x.enc.target:
+                for cl in self.extra:
+                    encoding[label].formula.append(cl)
+        self.oracle = MXReasoner(encoding, self.x.enc.target, solver='g3',
+                oracle='int', am1=True, exhaust=True, minz=True, trim=0)
+
+    def add_clause(self, clause):
+        self.pending.append(list(clause))
+
+    def solve(self, assumptions=[]):
+        if self.pending:
+            self.extra, self.pending = self.pending, []
+            self._build()
+        self.model = self.oracle.get_coex(list(assumptions), early_stop=True)
+        return self.model is not None
+
+    def get_model(self):
+        return self.model
+
+    def delete(self):
+        if self.oracle is not None:
+            self.oracle.delete()
+            self.oracle = None
 
 
 #==============================================================================
@@ -103,11 +147,11 @@ class Explainer(SATExplainer):
         if self.verbose:
             print('  # hypos:', len(self.assums))   
         
-        #create a SAT solver
-        self.slv = Solver(name="glucose3")
-        
-        # pass a CNF formula
-        self.slv.append_formula(self.cnf)    
+        if isinstance(self.enc, MXEncoder):
+            self.slv = MXOracle(self)
+        else:
+            self.slv = Solver(name="glucose3")
+            self.slv.append_formula(self.cnf)
         
         if optimal:
             # compute maximum/optimum coverage axp
@@ -320,6 +364,7 @@ class ILPExplainer(Explainer):
         grb =  gp.Model(os.path.basename(save_file_name))
         grb.setParam(GRB.Param.OutputFlag, 0)
         grb.setParam(GRB.Param.LogToConsole, 0)
+        grb.setParam(GRB.Param.MIPGap, 0)
         
         to_hit, subject_to = [], []
         weights = []
@@ -514,39 +559,38 @@ class ILPExplainer(Explainer):
                             if model[I-1]>0:
                                 icxp[self.sel2fid[self.assums[i]]] = [j]
                                 break  
-                        fid = self.sel2fid[self.assums[i]]
-                        if j < self.in2Iid[fid]:
-                            cl = self.enc.ivars[f][:self.in2Iid[fid]]
-                        else: 
-                            cl = self.enc.ivars[f][self.in2Iid[fid]+1:]
-                        cl.append(- self.enc.newVar(f'a{fid}_{iters}'))
-                        self.slv.add_clause(cl)
                     else:
                         # fixed features
                         xhypos.append(self.assums[i])
 
-                #print(icxp)
-                # inflate CXp 
+                # Inflate the reduced counterexample into a box
+                def is_counterexample_slab(ext_fid, ext_j):
+                    lits = []
+                    for fid, js in icxp.items():
+                        intvs = self.enc.ivars[f'f{fid}']
+                        lits.append([intvs[ext_j]] if fid == ext_fid else
+                                [intvs[j] for j in js])
+
+                    return all(self.slv.solve(assumptions=xhypos + list(point))
+                            for point in product(*lits))
+
                 for fid in icxp:
-                    intvs = self.enc.ivars[f'f{fid}']
-                    to_test = xhypos + [self.enc.newVar(f'a{i}_{iters}') for i in icxp if (i < fid)]
+                    sample_j = self.in2Iid[fid]
+                    witness_j = icxp[fid][0]
 
-                    l, u = icxp[fid][0]-1, icxp[fid][0]+1
-                    # inflate upper bound
-                    while (u < self.in2Iid[fid]) and self.slv.solve(assumptions=to_test+[intvs[u]]):
-                        icxp[fid].append(u)
-                        u += 1
-                    # inflate lower bound    
-                    while (l > self.in2Iid[fid]) and self.slv.solve(assumptions=to_test+[intvs[l]]):
-                        icxp[fid].append(l)
-                        l -= 1
-                    if (icxp[fid][0] < self.in2Iid[fid] and  len(icxp[fid]) < len(intvs[:self.in2Iid[fid]])) or \
-                        (icxp[fid][0] > self.in2Iid[fid] and len(icxp[fid]) < len(intvs[self.in2Iid[fid]+1:])):
-                        h = self.enc.newVar(f'a{fid}_{iters}')
-                        self.slv.add_clause([intvs[j] for j in icxp[fid]]+[-h])
+                    if witness_j < sample_j:
+                        j = witness_j + 1
+                        while j < sample_j and is_counterexample_slab(fid, j):
+                            icxp[fid].append(j)
+                            j += 1
+                    else:
+                        assert witness_j > sample_j
+                        j = witness_j - 1
+                        while j > sample_j and is_counterexample_slab(fid, j):
+                            icxp[fid].append(j)
+                            j -= 1
 
-                    icxp[fid].sort() 
-                    # icxp[fid] = [icxp[fid][0]] + ([icxp[fid][-1]] if (icxp[fid][-1] > icxp[fid][0]) else []) 
+                    icxp[fid].sort()
                     icxp[fid] = (icxp[fid][0], icxp[fid][-1]) # (lb, ub)
 
                 #print(icxp)

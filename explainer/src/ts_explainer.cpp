@@ -192,7 +192,7 @@ void TSExplainer::init_static() {
     Py_Initialize();
 
     PyObject* sys_path = PySys_GetObject("path");
-    PyObject* path = PyUnicode_FromString("/home/temppa/Documents/ensemble_explainer/explainer");
+    PyObject* path = PyUnicode_FromString(".");
     PyList_Append(sys_path, path);
     Py_XDECREF(path);
 
